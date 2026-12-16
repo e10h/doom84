@@ -8,8 +8,8 @@
 
 #define SCREEN_W 320
 #define SCREEN_H 240
-#define VIEW_Y 8
-#define VIEW_H_DST 200
+#define VIEW_Y 0
+#define VIEW_H_DST 208
 #define STBAR_Y 208
 #define SCALE 3
 #define WIN_W (SCREEN_W * SCALE)
