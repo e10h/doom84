@@ -218,7 +218,7 @@ static void draw_frame(uint8_t *pixels, bool showmap, bool paused,
     char line[40];
     snprintf(line, sizeof(line), "E1M1 %uFPS %ums %s", fps, render_ms,
              player.wireframe ? "WIRE" : player.texture_planes ? "TEX" : "FAST");
-    draw_text(pixels, line, 4, 198);
+    draw_text(pixels, line, 4, 0);
     if (paused) draw_text(pixels, "PAUSED", 136, VIEW_Y + 90);
     if (player.dead) draw_text(pixels, "YOU DIED - ZOOM RESTART", 64, VIEW_Y + 90);
     else if (player.exited) draw_text(pixels, "E1M1 EXIT - ZOOM RESTART", 64, VIEW_Y + 90);

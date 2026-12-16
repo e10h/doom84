@@ -112,9 +112,9 @@ static void draw_status(int y) {
     draw_sty(300,ST_MAXAMMO0_X,y+ST_AMMO3_Y);
 }
 
-/* Doom-like on 320×240: full-width 320×200 view + STBAR (8px top for FPS). */
-#define VIEW_Y 8
-#define VIEW_H_DST 200
+/* Doom-like on 320×240: full-width 320×208 view + STBAR. */
+#define VIEW_Y 0
+#define VIEW_H_DST 208
 #define STBAR_Y 208
 
 static void automap(void) {
@@ -233,7 +233,7 @@ int main(void) {
         char line[40];
         snprintf(line,sizeof(line),"E1M1 %uFPS %ums %s",fps,render_ms,
                  player.wireframe?"WIRE":player.texture_planes?"TEX":"FAST");
-        text(line,4,198);
+        text(line,4,0);
         if(paused) text("PAUSED",136,VIEW_Y+90);
         if(player.dead) text("YOU DIED - ZOOM RESTART",64,VIEW_Y+90);
         if(player.exited) text("E1M1 EXIT - ZOOM RESTART",64,VIEW_Y+90);
