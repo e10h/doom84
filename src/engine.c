@@ -1027,7 +1027,9 @@ static void bsp(unsigned index,unsigned depth) {
     const Node *n=(const Node *)((const uint8_t *)nodes+node_offsets[(uint8_t)index]);
     unsigned side=node_side(camx,camy,n);
     bsp(n->child[side],depth+1);
-    if (d84_bbox_visible(n->bbox[side^1],index*2+(side^1))) bsp(n->child[side^1],depth+1);
+    int16_t box[4];
+    for(unsigned i=0;i<4;++i) box[i]=n->bbox[side^1][i];
+    if (d84_bbox_visible(box,index*2+(side^1))) bsp(n->child[side^1],depth+1);
 }
 
 #endif

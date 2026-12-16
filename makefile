@@ -38,11 +38,11 @@ check-host: host
 	./build/host --test
 preview: host
 	./build/host --preview build/preview.ppm
-# Interactive Mac/desktop window (requires SDL2: brew install sdl2).
-build/play: src/geometry.h src/gun.h src/hud.h src/sound.h src/sounds_data.h tests/play.c src/engine.c
+# Native SDL2 desktop game (requires SDL2).
+build/play: src/geometry.h src/gun.h src/hud.h src/sound.h tests/play.c src/engine.c
 	@test -n "$(SDL2_LIBS)" || (echo 'SDL2 not found. brew install sdl2'; exit 1)
 	mkdir -p build
-	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $(HOST_CFLAGS) -Isrc src/engine.c tests/play.c -lm $(SDL2_CFLAGS) $(SDL2_LIBS) -o build/play
+	$(HOST_CC) -std=c11 -Wall -Wextra -Werror $(HOST_CFLAGS) -DD84_DISABLE_AUDIO -Isrc src/engine.c tests/play.c -lm $(SDL2_CFLAGS) $(SDL2_LIBS) -o build/play
 play: build/play
 	./build/play
 
