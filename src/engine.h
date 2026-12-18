@@ -28,7 +28,7 @@ typedef struct {
     int32_t x,y; /* 24.8 world position, explicitly 32 bit on CE */
     int16_t eye,floor,health,armor,ammo;
     uint16_t angle,kills,total,ticks;
-    uint8_t sector,fire,damage;
+    uint8_t sector,fire,damage,timewarp;
     bool exited,dead,texture_planes,wireframe;
 } Player;
 typedef struct {
@@ -39,6 +39,7 @@ typedef struct {
 extern Player player;
 extern RenderStats render_stats;
 extern unsigned render_detail; /* 1:128×80; 2:64×80; 3:~43×80; 4:32×80; fb stays 128×80 */
+extern uint8_t render_alpha; /* 0..255 fractional tic for smooth interpolation */
 typedef struct {uint8_t width,height,pixels[VIEW_W*VIEW_H];} View;
 extern View engine_view;
 #define framebuffer (engine_view.pixels)

@@ -155,7 +155,7 @@ int main(void) {
     }
     sound_init();
     gfx_Begin();
-    render_detail=2;player.texture_planes=false;
+    render_detail=2;player.texture_planes=false;player.timewarp=1;
     for(unsigned i=0;i<256;++i) gfx_palette[i]=gfx_RGBTo1555(map_palette[i*3],map_palette[i*3+1],map_palette[i*3+2]);
     gfx_SetDrawBuffer();
     gfx_SetTextFGColor(4);gfx_SetTextBGColor(0);gfx_SetTextTransparentColor(0);
@@ -164,7 +164,8 @@ int main(void) {
         draw_status(STBAR_Y);
         gfx_SwapDraw();
     }
-    bool showmap=false,flatheld=false,mapheld=false,resetheld=false,paused=false,pauseheld=false,detailheld=false;
+    bool showmap=false,flatheld=false,mapheld=false,resetheld=false,paused=false,pauseheld=false,detailheld=false,twheld=false,addheld=false,subheld=false;
+    uint8_t last_tw=1;
     clock_t last=clock(),accumulator=0,fps_start=last;
     unsigned frames=0,fps=0,render_ms=0;
     int hud_health=-1,hud_armor=-1,hud_ammo=-1;unsigned hud_face=999,hud_dirty=0;
@@ -191,10 +192,23 @@ int main(void) {
         bool resetkey=(kb_Data[1]&kb_Zoom)!=0;
         if(resetkey && !resetheld) {
             bool textured=player.texture_planes,wire=player.wireframe;
+            uint8_t tw=player.timewarp;
             engine_reset();
-            player.texture_planes=textured;player.wireframe=wire;
+            player.texture_planes=textured;player.wireframe=wire;player.timewarp=tw;
         }
         resetheld=resetkey;
+        bool twkey=(kb_Data[1]&kb_Mode)!=0;
+        if(twkey && !twheld) {
+            if(player.timewarp) {last_tw=player.timewarp;player.timewarp=0;}
+            else player.timewarp=last_tw?last_tw:1;
+        }
+        twheld=twkey;
+        bool addkey=((kb_Data[6]&kb_Add) || (kb_Data[4]&kb_8));
+        if(addkey && !addheld && player.timewarp<8) ++player.timewarp;
+        addheld=addkey;
+        bool subkey=((kb_Data[6]&kb_Sub) || (kb_Data[3]&kb_7));
+        if(subkey && !subheld && player.timewarp>0) --player.timewarp;
+        subheld=subkey;
         bool pausekey=(kb_Data[1]&kb_Yequ)!=0;
         if(pausekey && !pauseheld) paused=!paused;
         pauseheld=pausekey;
@@ -208,6 +222,7 @@ int main(void) {
             if(!paused && !showmap) engine_tick(keys);
             accumulator-=CLOCKS_PER_SEC/35;
         }
+        render_alpha=(uint8_t)((uint32_t)accumulator*256/(CLOCKS_PER_SEC/35));
         sound_poll();
         clock_t begin=clock();
         if(!showmap) engine_render();
@@ -231,8 +246,13 @@ int main(void) {
         }
         if(hud_dirty) {draw_status(STBAR_Y);--hud_dirty;}
         char line[40];
-        snprintf(line,sizeof(line),"E1M1 %uFPS %ums %s",fps,render_ms,
-                 player.wireframe?"WIRE":player.texture_planes?"TEX":"FAST");
+        if(player.timewarp)
+            snprintf(line,sizeof(line),"E1M1 %uFPS %ums %s TW%u",fps,render_ms,
+                     player.wireframe?"WIRE":player.texture_planes?"TEX":"FAST",
+                     (unsigned)player.timewarp);
+        else
+            snprintf(line,sizeof(line),"E1M1 %uFPS %ums %s",fps,render_ms,
+                     player.wireframe?"WIRE":player.texture_planes?"TEX":"FAST");
         text(line,4,0);
         if(paused) text("PAUSED",136,VIEW_Y+90);
         if(player.dead) text("YOU DIED - ZOOM RESTART",64,VIEW_Y+90);

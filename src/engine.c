@@ -46,6 +46,7 @@ _Static_assert(sizeof(MapActor)==14,"Actor disk layout");
 Player player;
 RenderStats render_stats;
 unsigned render_detail=1;
+uint8_t render_alpha=255;
 View engine_view;
 const Vertex *map_vertices;
 const Line *map_lines;
@@ -286,6 +287,15 @@ bool engine_init(const uint8_t *map,unsigned size,const uint8_t *const *banks,co
     return true;
 }
 
+/* Incremental Edge-Strip Rendering (FAST mode):
+ * Reuses planes (unused in FAST mode) as tw_cache (128x80). */
+#define tw_cache planes
+static bool tw_valid=false;
+static unsigned tw_detail=0;
+static int32_t tw_x=0,tw_y=0;
+static uint16_t tw_angle=0;
+static int16_t tw_eye=0;
+
 void engine_reset(void) {
     memset(&player,0,sizeof(player));
     sound_init();
@@ -302,6 +312,7 @@ void engine_reset(void) {
     use_held=0;
     memset(floor_wait,0,sizeof(floor_wait));
     memset(projectiles,0,sizeof(projectiles));
+    tw_valid=false;
     for (unsigned i=0;i<NUM_SECTORS;++i) {
         sector_target[i]=sector_ceiling[i]=(*sector_at(i)).ceiling;
         floor_target[i]=sector_floor[i]=(*sector_at(i)).floor;
@@ -1184,39 +1195,7 @@ __attribute__((noinline)) static void draw_sprites(void) {
     }
 }
 
-void engine_render(void) {
-    memset(&render_stats,0,sizeof(render_stats));
-    memset(framebuffer,0,sizeof(framebuffer));
-    if(!player.wireframe) memset(depthbuffer,255,sizeof(depthbuffer));
-    if(player.texture_planes && !player.wireframe) memset(planes,255,sizeof(planes));
-    memset(cliptop,0,sizeof(cliptop));
-    memset(clipbottom,VIEW_H,sizeof(clipbottom));
-    first_open=0;last_open=VIEW_W;
-    frame_stamp+=2;
-    if (!frame_stamp) {memset(vertex_stamp,0,sizeof(vertex_stamp));frame_stamp=2;}
-    camx=(int)(player.x/256);camy=(int)(player.y/256);
-    camcos=icos(player.angle);camsin=isin(player.angle);
-#ifdef __TICE__
-    d84_set_camera();
-#endif
-    bsp(NUM_NODES-1,0);
-    if(player.wireframe) {
-        framebuffer[39*VIEW_W+64]=4;
-        framebuffer[41*VIEW_W+64]=4;
-        framebuffer[40*VIEW_W+63]=4;
-        framebuffer[40*VIEW_W+65]=4;
-        return;
-    }
-    if(player.texture_planes) {
-        if(render_detail==4) d84_quad_columns(planes,VIEW_W*VIEW_H/4);
-        else if(render_detail==3) d84_triple_columns(planes,VIEW_H);
-        else if(render_detail==2) d84_double_columns(planes,VIEW_W*VIEW_H/2);
-        draw_planes();
-    }
-    draw_sprites();
-    if(render_detail==4) d84_quad_columns(framebuffer,VIEW_W*VIEW_H/4);
-    else if(render_detail==3) d84_triple_columns(framebuffer,VIEW_H);
-    else if(render_detail==2) d84_double_columns(framebuffer,VIEW_W*VIEW_H/2);
+static void draw_gun(void) {
     /* Pistol frame from remaining fire tics: A / B / C / B, plus muzzle flash. */
     unsigned frame=0;
     if (player.fire) {
@@ -1254,4 +1233,120 @@ void engine_render(void) {
     framebuffer[41*VIEW_W+64]=4;
     framebuffer[40*VIEW_W+63]=4;
     framebuffer[40*VIEW_W+65]=4;
+}
+
+static void render_edge_strip(int x0,int x1) {
+    int sw=x1-x0;
+    for (int y=0;y<VIEW_H;++y) {
+        memset(framebuffer+(y<<7)+x0,0,(size_t)sw);
+        memset(depthbuffer+(y<<7)+x0,255,(size_t)sw);
+    }
+    memset(cliptop,0,sizeof(cliptop));
+    memset(clipbottom,VIEW_H,sizeof(clipbottom));
+    for (int x=0;x<x0;++x) cliptop[x]=VIEW_H;
+    for (int x=x1;x<VIEW_W;++x) cliptop[x]=VIEW_H;
+    first_open=x0;last_open=x1;
+    frame_stamp+=2;
+    if (!frame_stamp) {memset(vertex_stamp,0,sizeof(vertex_stamp));frame_stamp=2;}
+    camx=(int)(player.x/256);camy=(int)(player.y/256);
+    camcos=icos(player.angle);camsin=isin(player.angle);
+#ifdef __TICE__
+    d84_set_camera();
+#endif
+    bsp(NUM_NODES-1,0);
+    draw_sprites();
+    /* Expand detail only within [x0, x1) so shifted pixels stay untouched. */
+    if (render_detail==2) {
+        for (int y=0;y<VIEW_H;++y) {
+            uint8_t *row=framebuffer+(y<<7);
+            for (int x=x0;x<x1;x+=2) row[x+1]=row[x];
+        }
+    } else if (render_detail==4) {
+        for (int y=0;y<VIEW_H;++y) {
+            uint8_t *row=framebuffer+(y<<7);
+            for (int x=x0;x<x1;x+=4) {uint8_t p=row[x]; row[x+1]=p; row[x+2]=p; row[x+3]=p;}
+        }
+    }
+}
+
+void engine_render(void) {
+    /* Incremental Edge-Strip Rendering (FAST mode):
+     * When turning or standing still, shift tw_cache horizontally and render ONLY
+     * the newly exposed edge strip — zero smearing, zero lag behind fast turns! */
+    bool use_edge=player.timewarp && !player.wireframe && !player.texture_planes &&
+                  (render_detail==1 || render_detail==2 || render_detail==4);
+    if (use_edge && tw_valid && tw_detail==render_detail &&
+        (player.x/256)==(tw_x/256) && (player.y/256)==(tw_y/256) && player.eye==tw_eye) {
+        int d_angle=(int)((player.angle-tw_angle)&1023);
+        if (d_angle>=512) d_angle-=1024;
+        int sx_off=(-d_angle*100+128)>>8;
+        int align=(int)render_detail;
+        if (sx_off==0) {
+            memcpy(framebuffer,tw_cache,VIEW_W*VIEW_H);
+            draw_gun();
+            return;
+        }
+        int k=(sx_off<0)?-sx_off:sx_off;
+        k=((k+align-1)/align)*align;
+        if (k<48) {
+            if (sx_off<0) {
+                /* Turned LEFT: shift right by k, render newly exposed [0, k). */
+                for (int y=0;y<VIEW_H;++y)
+                    memcpy(framebuffer+(y<<7)+k,tw_cache+(y<<7),(size_t)(VIEW_W-k));
+                render_edge_strip(0,k);
+            } else {
+                /* Turned RIGHT: shift left by k, render newly exposed [128-k, 128). */
+                for (int y=0;y<VIEW_H;++y)
+                    memcpy(framebuffer+(y<<7),tw_cache+(y<<7)+k,(size_t)(VIEW_W-k));
+                render_edge_strip(VIEW_W-k,VIEW_W);
+            }
+            memcpy(tw_cache,framebuffer,VIEW_W*VIEW_H);
+            tw_angle=player.angle;
+            draw_gun();
+            return;
+        }
+    }
+
+    memset(&render_stats,0,sizeof(render_stats));
+    memset(framebuffer,0,sizeof(framebuffer));
+    if(!player.wireframe) memset(depthbuffer,255,sizeof(depthbuffer));
+    if(player.texture_planes && !player.wireframe) memset(planes,255,sizeof(planes));
+    memset(cliptop,0,sizeof(cliptop));
+    memset(clipbottom,VIEW_H,sizeof(clipbottom));
+    first_open=0;last_open=VIEW_W;
+    frame_stamp+=2;
+    if (!frame_stamp) {memset(vertex_stamp,0,sizeof(vertex_stamp));frame_stamp=2;}
+    camx=(int)(player.x/256);camy=(int)(player.y/256);
+    camcos=icos(player.angle);camsin=isin(player.angle);
+#ifdef __TICE__
+    d84_set_camera();
+#endif
+    bsp(NUM_NODES-1,0);
+    if(player.wireframe) {
+        tw_valid=false;
+        framebuffer[39*VIEW_W+64]=4;
+        framebuffer[41*VIEW_W+64]=4;
+        framebuffer[40*VIEW_W+63]=4;
+        framebuffer[40*VIEW_W+65]=4;
+        return;
+    }
+    if(player.texture_planes) {
+        if(render_detail==4) d84_quad_columns(planes,VIEW_W*VIEW_H/4);
+        else if(render_detail==3) d84_triple_columns(planes,VIEW_H);
+        else if(render_detail==2) d84_double_columns(planes,VIEW_W*VIEW_H/2);
+        draw_planes();
+    }
+    draw_sprites();
+    if(render_detail==4) d84_quad_columns(framebuffer,VIEW_W*VIEW_H/4);
+    else if(render_detail==3) d84_triple_columns(framebuffer,VIEW_H);
+    else if(render_detail==2) d84_double_columns(framebuffer,VIEW_W*VIEW_H/2);
+    if (use_edge) {
+        memcpy(tw_cache,framebuffer,VIEW_W*VIEW_H);
+        tw_x=player.x;tw_y=player.y;tw_angle=player.angle;tw_eye=player.eye;
+        tw_detail=render_detail;
+        tw_valid=true;
+    } else {
+        tw_valid=false;
+    }
+    draw_gun();
 }
